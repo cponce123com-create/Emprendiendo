@@ -34,3 +34,9 @@ jobs:
         with:
           gradle-version: '8.10.2'
       - run: gradle -p android assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Emprendiendo-demo-debug
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
