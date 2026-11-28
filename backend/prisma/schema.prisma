@@ -1,0 +1,50 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+}
+enum Role {
+  OWNER
+  SELLER
+}
+model User {
+  id String @id @default(uuid())
+  email String @unique
+  passwordHash String
+  memberships Membership[]
+}
+model Store {
+  id String @id @default(uuid())
+  name String
+  memberships Membership[]
+  customers Customer[]
+  products Product[]
+}
+model Membership {
+  id String @id @default(uuid())
+  userId String
+  storeId String
+  role Role
+  active Boolean @default(true)
+  user User @relation(fields: [userId], references: [id])
+  store Store @relation(fields: [storeId], references: [id])
+  @@unique([userId, storeId])
+}
+model Customer {
+  id String @id @default(uuid())
+  storeId String
+  name String
+  photoKey String?
+  store Store @relation(fields: [storeId], references: [id])
+  @@index([storeId])
+}
+model Product {
+  id String @id @default(uuid())
+  storeId String
+  name String
+  price Decimal @db.Decimal(12, 2)
+  store Store @relation(fields: [storeId], references: [id])
+  @@index([storeId])
+}
