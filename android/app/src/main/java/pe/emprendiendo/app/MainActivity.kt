@@ -1,6 +1,12 @@
 package pe.emprendiendo.app
 
 import android.os.Bundle
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import java.text.DateFormat
+import java.util.Date
 import android.net.Uri
 import android.widget.ImageView
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -34,8 +40,27 @@ import org.json.JSONObject
 import java.util.Locale
 
 private data class Producto(val nombre: String, val precio: Int, val stock: Int)
-private data class Deuda(val nombre: String, val saldo: Int, val foto: String? = null)
-private fun dinero(c: Int) = String.format(Locale("es", "PE"), "S/ %.2f", c / 100.0)
+private data class Abono(val centimos: Int, val fecha: Long)
+private data class Deuda(
+    val nombre: String,
+    val saldo: Int,
+    val foto: String? = null,
+    val detalle: String? = null,
+    val fecha: Long? = null,
+    val abonos: List<Abono> = emptyList()
+)
+
+private data class LineaCierre(
+    val nombre: String, val anterior: Int, val restante: Int, val merma: Int,
+    val regalo: Int, val precio: Int
+) {
+    val contado get() = anterior - restante - merma - regalo
+    val importe get() = contado.toLong() * precio
+}
+
+private fun dinero(c: Int) = dinero(c.toLong())
+private fun dinero(c: Long) = String.format(Locale("es", "PE"), "S/ %.2f", c.toBigDecimal().movePointLeft(2))
+private fun fecha(valor: Long): String = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale("es", "PE")).format(Date(valor))
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,13 +68,24 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         val prefs = getSharedPreferences("demo", MODE_PRIVATE)
         setContent {
-            var productos by remember { mutableStateOf(leerProductos(prefs.getString("productos", null))) }
-            var deudas by remember { mutableStateOf(leerDeudas(prefs.getString("deudas", null))) }
-            var pantalla by remember { mutableStateOf("inicio") }
+            var productos by remember { mutableStateOf(runCatching { leerProductos(prefs.getString("productos", null)) }.getOrDefault(emptyList())) }
+            var deudas by remember { mutableStateOf(runCatching { leerDeudas(prefs.getString("deudas", null)) }.getOrDefault(emptyList())) }
+            var pantalla by rememberSaveable { mutableStateOf("inicio") }
+            val formularios = rememberSaveableStateHolder()
+            val cierres = remember { mutableStateListOf(*runCatching { leerCierres(prefs.getString("cierres", null)) }.getOrDefault(emptyList()).toTypedArray()) }
+            val datosInvalidos = remember {
+                runCatching {
+                    leerProductos(prefs.getString("productos", null))
+                    leerDeudas(prefs.getString("deudas", null))
+                    leerCierres(prefs.getString("cierres", null))
+                }.isFailure
+            }
             var aviso by remember { mutableStateOf("") }
             fun guardar() {
                 prefs.edit().putString("productos", JSONArray().also { a -> productos.forEach { a.put(JSONObject().put("nombre", it.nombre).put("precio", it.precio).put("stock", it.stock)) } }.toString())
-                    .putString("deudas", JSONArray().also { a -> deudas.forEach { a.put(JSONObject().put("nombre", it.nombre).put("saldo", it.saldo).put("foto", it.foto ?: JSONObject.NULL)) } }.toString()).apply()
+                    .putString("deudas", JSONArray(deudas.map { deudaJson(it) }).toString())
+                    .putString("cierres", JSONArray(cierres.map { JSONObject(it) }).toString())
+                    .apply()
             }
             fun abrir(destino: String) { aviso = ""; pantalla = destino }
             BackHandler(pantalla != "inicio") { abrir("inicio") }
@@ -78,12 +114,18 @@ class MainActivity : ComponentActivity() {
                 ) { padding ->
                     Column(Modifier.fillMaxSize().padding(padding).imePadding().padding(16.dp)) {
                         if (aviso.isNotEmpty()) { Text(aviso, color = MaterialTheme.colorScheme.primary); Spacer(Modifier.height(8.dp)) }
+                        if (datosInvalidos) {
+                            Text("No se pudieron leer los datos guardados. El registro está bloqueado para conservarlos.", color = MaterialTheme.colorScheme.error)
+                            return@Column
+                        }
+                        formularios.SaveableStateProvider(pantalla) {
                         when (pantalla) {
-                            "inicio" -> Portada(dinero(deudas.sumOf { it.saldo }), productos.sumOf { it.stock }, ::abrir)
+                            "inicio" -> Portada(dinero(deudas.sumOf { it.saldo.toLong() }), productos.sumOf { it.stock }, ::abrir)
                             "mas" -> {
                                 Text("Modo demo", style = MaterialTheme.typography.titleLarge)
                                 Text("Los datos se guardan en este teléfono.")
                                 var confirmar by remember { mutableStateOf(false) }
+                                TextButton(onClick = { abrir("cierres") }) { Text("Historial de cierres") }
                                 TextButton(onClick = { confirmar = true }) { Text("Reiniciar datos demo") }
                                 if (confirmar) AlertDialog(
                                     onDismissRequest = { confirmar = false },
@@ -93,6 +135,8 @@ class MainActivity : ComponentActivity() {
                                         TextButton(onClick = {
                                             productos = iniciales()
                                             deudas = emptyList()
+                                            cierres.clear()
+                                            listOf("fiado", "stock", "clientes").forEach(formularios::removeState)
                                             guardar()
                                             confirmar = false
                                             aviso = "Datos demo reiniciados"
@@ -100,6 +144,13 @@ class MainActivity : ComponentActivity() {
                                     },
                                     dismissButton = { TextButton(onClick = { confirmar = false }) { Text("Cancelar") } }
                                 )
+                            }
+                            "cierres" -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (cierres.isEmpty()) item { Text("Todavía no hay cierres guardados.") }
+                                items(cierres.toList().asReversed()) { cierre ->
+                                    val registro = JSONObject(cierre)
+                                    Tarjeta(fecha(registro.getLong("fecha")), registro.getString("resumen"), Menta, Modifier.fillMaxWidth())
+                                }
                             }
                             "produccion" -> Reponer(productos) { entradas ->
                                 productos = productos.mapIndexed { i, p -> p.copy(stock = p.stock + entradas[i]) }
@@ -114,21 +165,42 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             "fiado" -> NuevoFiado(productos, onVolver = { pantalla = "inicio" }) { nombre, cantidades, foto ->
+                                if (nombre.isBlank() || cantidades.none { it > 0 } ||
+                                    cantidades.size != productos.size || cantidades.indices.any { cantidades[it] !in 0..productos[it].stock }
+                                ) return@NuevoFiado
                                 val total = cantidades.indices.sumOf { cantidades[it] * productos[it].precio }
                                 productos = productos.mapIndexed { i, p -> p.copy(stock = p.stock - cantidades[i]) }
-                                deudas = deudas + Deuda(nombre, total, foto)
-                                guardar(); aviso = "Fiado registrado: ${dinero(total)}"; pantalla = "inicio"
+                                val detalle = productos.indices.filter { cantidades[it] > 0 }.joinToString("\n") { i ->
+                                    productos[i].nombre + " × " + cantidades[i] + " · " + dinero(productos[i].precio) + " c/u"
+                                }
+                                deudas = deudas + Deuda(nombre, total, foto, detalle, System.currentTimeMillis())
+                                formularios.removeState("fiado")
+                                guardar()
+                                aviso = "Fiado registrado: " + dinero(total)
+                                pantalla = "inicio"
                             }
                             "clientes" -> Clientes(deudas, onVolver = { pantalla = "inicio" }) { index, pago ->
-                                deudas = deudas.mapIndexed { i, d -> if (i == index) d.copy(saldo = d.saldo - pago) else d }
-                                guardar(); aviso = "Pago registrado: ${dinero(pago)}"; pantalla = "inicio"
+                                val deuda = deudas.getOrNull(index)
+                                if (deuda != null && pago in 1..deuda.saldo) {
+                                    deudas = deudas.mapIndexed { i, d ->
+                                        if (i == index) d.copy(saldo = d.saldo - pago, abonos = d.abonos + Abono(pago, System.currentTimeMillis())) else d
+                                    }
+                                    guardar()
+                                    aviso = "Pago registrado: " + dinero(pago)
+                                    pantalla = "inicio"
+                                }
                             }
-                            "stock" -> Stock(productos, onVolver = { pantalla = "inicio" }) { nuevos ->
-                                val salidas = productos.indices.sumOf { productos[it].stock - nuevos[it] }
-                                val estimado = productos.indices.sumOf { (productos[it].stock - nuevos[it]) * productos[it].precio }
-                                productos = productos.mapIndexed { i, p -> p.copy(stock = nuevos[i]) }
-                                guardar(); aviso = "Salida estimada: $salidas productos · ${dinero(estimado)}. No incluye mermas ni cambios de precio."; pantalla = "inicio"
+                            "stock" -> Stock(productos, onVolver = { pantalla = "inicio" }) { lineas ->
+                                val resumen = resumenCierre(lineas)
+                                productos = productos.mapIndexed { i, p -> p.copy(stock = lineas[i].restante) }
+                                cierres.add(JSONObject().put("fecha", System.currentTimeMillis()).put("resumen", resumen).toString())
+                                formularios.removeState("stock")
+                                guardar()
+                                aviso = "Cierre guardado · " + dinero(lineas.sumOf { it.importe })
+                                pantalla = "inicio"
                             }
+                        }
+                        }
                         }
                     }
                 }
@@ -153,6 +225,7 @@ private fun Cabecera(pantalla: String, volver: () -> Unit) {
         "produccion" -> "Producción"
         "insumos" -> "Insumos"
         "mas" -> "Más"
+        "cierres" -> "Historial de cierres"
         else -> "Marcianos Gómez"
     }
     Row(
@@ -231,8 +304,8 @@ private fun Reponer(productos: List<Producto>, guardar: (List<Int>) -> Unit) {
 
 private fun sabor(nombre: String) = when (nombre) { "Fresa" -> "🍓"; "Maracuyá" -> "🍦"; else -> "🥥" }
 @Composable private fun NuevoFiado(productos: List<Producto>, onVolver: () -> Unit, onGuardar: (String, List<Int>, String?) -> Unit) {
-    var nombre by remember { mutableStateOf("") }
-    var foto by remember { mutableStateOf<String?>(null) }
+    var nombre by rememberSaveable { mutableStateOf("") }
+    var foto by rememberSaveable { mutableStateOf<String?>(null) }
     val contexto = LocalContext.current
     val galeria = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -242,11 +315,12 @@ private fun sabor(nombre: String) = when (nombre) { "Fresa" -> "🍓"; "Maracuy�
             if (permiso.isSuccess) foto = uri.toString()
         }
     }
-    val cantidades = remember { mutableStateListOf(*Array(productos.size) { 0 }) }
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    var cantidades by rememberSaveable { mutableStateOf(IntArray(productos.size)) }
+    Column(Modifier.fillMaxHeight()) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         FilledTonalButton(
             onClick = { galeria.launch(arrayOf("image/*")) },
-            modifier = Modifier.align(Alignment.CenterHorizontally).size(116.dp),
+            modifier = Modifier.align(Alignment.CenterHorizontally).size(88.dp),
             contentPadding = PaddingValues(8.dp),
             colors = ButtonDefaults.filledTonalButtonColors(containerColor = Menta, contentColor = Verde)
         ) {
@@ -254,7 +328,7 @@ private fun sabor(nombre: String) = when (nombre) { "Fresa" -> "🍓"; "Maracuy�
             if (imagen == null) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("📷")
                 Text("Foto opcional")
-            } else FotoMiniatura(imagen, 92)
+            } else FotoMiniatura(imagen, 64)
         }
         OutlinedTextField(value = nombre, onValueChange = { nombre = it }, label = { Text("Nombre del cliente") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Text("Productos", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -266,20 +340,21 @@ private fun sabor(nombre: String) = when (nombre) { "Fresa" -> "🍓"; "Maracuy�
             ) {
                 Text(sabor(p.nombre), style = MaterialTheme.typography.titleLarge)
                 Column(Modifier.weight(1f)) { Text(p.nombre); Text("${dinero(p.precio)} · stock ${p.stock}") }
-                TextButton(onClick = { if (cantidades[i] > 0) cantidades[i]-- }) { Text("−") }
+                TextButton(enabled = cantidades[i] > 0, onClick = { cantidades = cantidades.copyOf().also { it[i]-- } }) { Text("−") }
                 Text(cantidades[i].toString(), fontWeight = FontWeight.Bold)
-                TextButton(onClick = { if (cantidades[i] < p.stock) cantidades[i]++ }) { Text("+") }
+                TextButton(enabled = cantidades[i] < p.stock, onClick = { cantidades = cantidades.copyOf().also { it[i]++ } }) { Text("+") }
             }
+        }
         }
         val total = productos.indices.sumOf { productos[it].precio * cantidades[it] }
         Tarjeta("Total", dinero(total), Durazno, Modifier.fillMaxWidth())
-        Accion("✓  Guardar fiado", Naranja, nombre.isNotBlank() && total > 0) { onGuardar(nombre.trim(), cantidades.toList(), foto) }
+        Accion("✓  Guardar fiado", Naranja, nombre.isNotBlank() && total > 0 && cantidades.indices.all { cantidades[it] in 0..productos[it].stock }) { onGuardar(nombre.trim(), cantidades.toList(), foto) }
         TextButton(onClick = onVolver) { Text("Volver") }
     }
 }
 @Composable private fun Clientes(deudas: List<Deuda>, onVolver: () -> Unit, onPagar: (Int, Int) -> Unit) {
-    var seleccionado by remember { mutableIntStateOf(-1) }
-    var monto by remember { mutableStateOf("") }
+    var seleccionado by rememberSaveable { mutableIntStateOf(-1) }
+    var monto by rememberSaveable { mutableStateOf("") }
     Column {
         Text("Clientes y pagos", style = MaterialTheme.typography.headlineSmall)
         if (deudas.isEmpty()) Text("Aún no hay fiados registrados.")
@@ -287,43 +362,128 @@ private fun sabor(nombre: String) = when (nombre) { "Fresa" -> "🍓"; "Maracuy�
             items(deudas.indices.toList()) { i ->
                 val d = deudas[i]
                 d.foto?.let { FotoMiniatura(it, 40) }
-                TextButton(enabled = d.saldo > 0, onClick = { seleccionado = i; monto = "" }) { Text("${d.nombre} · Pendiente ${dinero(d.saldo)}") }
+                TextButton(onClick = { seleccionado = i; monto = "" }) { Text("${d.nombre} · Pendiente ${dinero(d.saldo)}") }
                 if (seleccionado == i) {
-                    OutlinedTextField(value = monto, onValueChange = { monto = it }, label = { Text("Pago en soles, ej. 2.50") }, singleLine = true)
+                    d.fecha?.let { Text(fecha(it)) }
+                    Text(d.detalle ?: "Fiado anterior sin detalle de productos")
+                    d.abonos.forEach { Text("Abono " + dinero(it.centimos) + " · " + fecha(it.fecha)) }
+                    if (d.saldo > 0) {
+                    OutlinedTextField(value = monto, onValueChange = { monto = it }, label = { Text("Pago en soles, ej. 2.50") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                     val centimos = try { java.math.BigDecimal(monto.trim().replace(',', '.')).movePointRight(2).intValueExact() } catch (_: Exception) { 0 }
                     Button(onClick = { onPagar(i, centimos) }, enabled = centimos > 0 && centimos <= d.saldo) { Text("Registrar pago") }
+                    }
                 }
             }
         }
         TextButton(onClick = onVolver) { Text("Volver") }
     }
 }
-@Composable private fun Stock(productos: List<Producto>, onVolver: () -> Unit, onGuardar: (List<Int>) -> Unit) {
-    val valores = remember { mutableStateListOf(*productos.map { it.stock.toString() }.toTypedArray()) }
-    val numeros = valores.map { it.toIntOrNull() }
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+@Composable
+private fun Stock(productos: List<Producto>, onVolver: () -> Unit, onGuardar: (List<LineaCierre>) -> Unit) {
+    var borrador by rememberSaveable {
+        mutableStateOf(productos.flatMap { listOf(it.stock.toString(), "0", "0") }.toTypedArray())
+    }
+    var revisar by rememberSaveable { mutableStateOf(false) }
+    val lineas = productos.mapIndexed { i, p ->
+        val cantidades = (0..2).map { borrador[i * 3 + it].toIntOrNull() }
+        if (cantidades.any { it == null || it !in 0..p.stock } || cantidades.filterNotNull().sum() > p.stock) null
+        else LineaCierre(p.nombre, p.stock, cantidades[0]!!, cantidades[1]!!, cantidades[2]!!, p.precio)
+    }
+    val validas = lineas.filterNotNull()
+    Column(
+        Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Text("Stock actual", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text("Registra las cantidades que te quedan de cada producto.")
+        Text("El stock disponible ya descuenta los fiados.")
         productos.forEachIndexed { i, p ->
-            Row(
-                Modifier.fillMaxWidth().border(1.dp, Borde, Esquinas).padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(sabor(p.nombre))
-                Text(p.nombre, Modifier.weight(1f), fontWeight = FontWeight.Bold)
-                OutlinedTextField(valores[i], { valores[i] = it }, label = { Text("Restante") }, modifier = Modifier.width(108.dp), singleLine = true)
+            Surface(shape = Esquinas, color = Menta) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(p.nombre + " · " + p.stock + " disponibles", fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Sobran", "Merma", "Regalos").forEachIndexed { j, etiqueta ->
+                            val campo = i * 3 + j
+                            OutlinedTextField(
+                                borrador[campo], { valor ->
+                                    borrador = borrador.copyOf().also { it[campo] = valor }
+                                },
+                                modifier = Modifier.weight(1f), singleLine = true,
+                                label = { Text(etiqueta) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                isError = lineas[i] == null
+                            )
+                        }
+                    }
+                    if (lineas[i] == null) Text(
+                        "Ingresa enteros desde cero. La suma no puede superar " + p.stock + ".",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         }
-        Tarjeta("Los fiados ya están descontados. El conteo estima la venta al contado.", "", Menta, Modifier.fillMaxWidth())
-        val valido = numeros.indices.all { i -> numeros[i]?.let { it in 0..productos[i].stock } == true }
-        Accion("Calcular ventas", Naranja, valido) { onGuardar(numeros.filterNotNull()) }
+        Accion("Revisar cierre", Naranja, validas.size == productos.size) { revisar = true }
         TextButton(onClick = onVolver) { Text("Volver") }
     }
+    if (revisar && validas.size == productos.size) AlertDialog(
+        onDismissRequest = { revisar = false },
+        title = { Text("Venta al contado estimada") },
+        text = {
+            Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                Text(resumenCierre(validas))
+            }
+        },
+        confirmButton = { TextButton(onClick = { revisar = false; onGuardar(validas) }) { Text("Confirmar cierre") } },
+        dismissButton = { TextButton(onClick = { revisar = false }) { Text("Editar conteo") } }
+    )
 }
+
+private fun resumenCierre(lineas: List<LineaCierre>): String =
+    lineas.joinToString("\n\n", postfix = "\n\nTotal estimado: " + dinero(lineas.sumOf { it.importe })) {
+        it.nombre + " · " + it.contado + " al contado · " + dinero(it.importe) +
+            "\nDisponibles: " + it.anterior + " · Sobrantes: " + it.restante +
+            " · Merma: " + it.merma + " · Regalos: " + it.regalo
+    }
+
 private fun iniciales() = listOf(Producto("Fresa", 250, 50), Producto("Maracuyá", 250, 50), Producto("Coco", 250, 30))
-private fun leerProductos(raw: String?): List<Producto> = try { if (raw == null) iniciales() else JSONArray(raw).let { a -> (0 until a.length()).map { a.getJSONObject(it).let { p -> Producto(p.getString("nombre"), p.getInt("precio"), p.getInt("stock")) } } } } catch (_: Exception) { iniciales() }
-private fun leerDeudas(raw: String?): List<Deuda> = try { if (raw == null) emptyList() else JSONArray(raw).let { a -> (0 until a.length()).map { a.getJSONObject(it).let { d -> Deuda(d.getString("nombre"), d.getInt("saldo"), if (d.isNull("foto")) null else d.optString("foto")) } } } } catch (_: Exception) { emptyList() }
+
+private fun objetos(raw: String): List<JSONObject> {
+    val array = JSONArray(raw)
+    return (0 until array.length()).map { array.getJSONObject(it) }
+}
+
+private fun leerProductos(raw: String?): List<Producto> = raw?.let(::objetos)?.map {
+    Producto(it.getString("nombre"), it.getInt("precio"), it.getInt("stock"))
+} ?: iniciales()
+
+private fun leerDeudas(raw: String?): List<Deuda> = raw?.let(::objetos)?.map {
+    Deuda(
+        it.getString("nombre"),
+        it.getInt("saldo"),
+        if (it.isNull("foto")) null else it.getString("foto"),
+        if (it.isNull("detalle")) null else it.getString("detalle"),
+        if (it.isNull("fecha")) null else it.getLong("fecha"),
+        it.optJSONArray("abonos")?.let { movimientos ->
+            (0 until movimientos.length()).map { i ->
+                val abono = movimientos.getJSONObject(i)
+                Abono(abono.getInt("centimos"), abono.getLong("fecha"))
+            }
+        }.orEmpty()
+    )
+}.orEmpty()
+
+private fun deudaJson(deuda: Deuda): JSONObject = JSONObject()
+    .put("nombre", deuda.nombre)
+    .put("saldo", deuda.saldo)
+    .put("foto", deuda.foto)
+    .put("detalle", deuda.detalle)
+    .put("fecha", deuda.fecha)
+    .put("abonos", JSONArray(deuda.abonos.map { JSONObject().put("centimos", it.centimos).put("fecha", it.fecha) }))
+
+private fun leerCierres(raw: String?): List<String> = raw?.let(::objetos)?.map {
+    it.getLong("fecha")
+    it.getString("resumen")
+    it.toString()
+}.orEmpty()
 
 @Composable
 private fun FotoMiniatura(uri: String, lado: Int) {
