@@ -201,7 +201,6 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         }
-                        }
                     }
                 }
             }
