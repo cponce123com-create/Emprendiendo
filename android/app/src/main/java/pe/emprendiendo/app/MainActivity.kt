@@ -70,11 +70,19 @@ class MainActivity : ComponentActivity() {
         setContent {
             var productos by remember { mutableStateOf(runCatching { leerProductos(prefs.getString("productos", null)) }.getOrDefault(emptyList())) }
             var deudas by remember { mutableStateOf(runCatching { leerDeudas(prefs.getString("deudas", null)) }.getOrDefault(emptyList())) }
+            var extras by remember { mutableStateOf(prefs.getString("herramientas","[]") ?: "[]") }
+            var favoritos by remember { mutableStateOf(prefs.getString("favoritos","fiado,stock,produccion")!!.split(",").filter { it in accesos }) }
+            var deudaElegida by rememberSaveable { mutableIntStateOf(-1) }
+            val reservas = remember(extras, productos.size) {
+                val lineas = runCatching { registros(extras) }.getOrDefault(emptyList()).filter { it.optString("estado") == "Confirmado" }.map { it.getJSONObject("lineas") }
+                productos.indices.map { i -> lineas.sumOf { it.optInt(i.toString()) } }
+            }
             var pantalla by rememberSaveable { mutableStateOf("inicio") }
             val formularios = rememberSaveableStateHolder()
             val cierres = remember { mutableStateListOf(*runCatching { leerCierres(prefs.getString("cierres", null)) }.getOrDefault(emptyList()).toTypedArray()) }
             val datosInvalidos = remember {
                 runCatching {
+                    registros(extras)
                     leerProductos(prefs.getString("productos", null))
                     leerDeudas(prefs.getString("deudas", null))
                     leerCierres(prefs.getString("cierres", null))
@@ -84,6 +92,7 @@ class MainActivity : ComponentActivity() {
             fun guardar() {
                 prefs.edit().putString("productos", JSONArray().also { a -> productos.forEach { a.put(JSONObject().put("nombre", it.nombre).put("precio", it.precio).put("stock", it.stock).put("foto", it.foto)) } }.toString())
                     .putString("deudas", JSONArray(deudas.map { deudaJson(it) }).toString())
+                    .putString("herramientas", extras)
                     .putString("cierres", JSONArray(cierres.map { JSONObject(it) }).toString())
                     .apply()
             }
@@ -121,7 +130,27 @@ class MainActivity : ComponentActivity() {
                         }
                         formularios.SaveableStateProvider(pantalla) {
                         when (pantalla) {
-                            "inicio" -> Portada(dinero(deudas.sumOf { it.saldo.toLong() }), productos.sumOf { it.stock }, ::abrir)
+                            "inicio" -> Portada(dinero(deudas.sumOf { it.saldo.toLong() }), productos.sumOf { it.stock }, favoritos, ::abrir)
+                            in herramientas.keys -> Herramienta(pantalla, productos, extras, deudas.map { it.nombre to it.saldo }, { datos, stock ->
+                                extras = datos
+                                productos = stock
+                                guardar()
+                            }, { indice ->
+                                deudaElegida = indice
+                                formularios.removeState("clientes")
+                                abrir("clientes")
+                            })
+                            "panel" -> Column(Modifier.verticalScroll(rememberScrollState())) {
+                                herramientas.forEach { (id, nombre) -> Accion(nombre, Verde) { abrir(id) } }
+                                Text("Accesos de inicio (" + favoritos.size + "/3)")
+                                accesos.forEach { (id, titulo) ->
+                                    FilterChip(selected = id in favoritos, enabled = id in favoritos || favoritos.size < 3,
+                                        onClick = {
+                                            favoritos = if (id in favoritos) favoritos - id else favoritos + id
+                                            prefs.edit().putString("favoritos",favoritos.joinToString(",")).apply()
+                                        }, label = { Text(titulo) })
+                                }
+                            }
                             "mas" -> {
                                 Text("Modo demo", style = MaterialTheme.typography.titleLarge)
                                 Text("Los datos se guardan en este teléfono.")
@@ -137,6 +166,7 @@ class MainActivity : ComponentActivity() {
                                         TextButton(onClick = {
                                             productos = iniciales()
                                             deudas = emptyList()
+                                            extras = "[]"
                                             cierres.clear()
                                             listOf("fiado", "stock", "clientes").forEach(formularios::removeState)
                                             guardar()
@@ -171,9 +201,9 @@ class MainActivity : ComponentActivity() {
                                     Tarjeta(it, "", Menta, Modifier.fillMaxWidth())
                                 }
                             }
-                            "fiado" -> NuevoFiado(productos, onVolver = { pantalla = "inicio" }) { nombre, cantidades, foto ->
+                            "fiado" -> NuevoFiado(productos.mapIndexed { i,p -> p.copy(stock = (p.stock - reservas[i]).coerceAtLeast(0)) }, onVolver = { pantalla = "inicio" }) { nombre, cantidades, foto ->
                                 if (nombre.isBlank() || cantidades.none { it > 0 } ||
-                                    cantidades.size != productos.size || cantidades.indices.any { cantidades[it] !in 0..productos[it].stock }
+                                    cantidades.size != productos.size || cantidades.indices.any { cantidades[it] !in 0..(productos[it].stock - reservas[it]) }
                                 ) return@NuevoFiado
                                 val monto = cantidades.indices.sumOf { cantidades[it].toLong() * productos[it].precio }
                                 if (monto !in 1L..Int.MAX_VALUE.toLong()) return@NuevoFiado
@@ -188,18 +218,24 @@ class MainActivity : ComponentActivity() {
                                 aviso = "Fiado registrado: " + dinero(total)
                                 pantalla = "inicio"
                             }
-                            "clientes" -> Clientes(deudas, onVolver = { pantalla = "inicio" }) { index, pago ->
+                            "clientes" -> Clientes(deudas, inicial = deudaElegida, onVolver = { pantalla = "inicio" }) { index, pago ->
                                 val deuda = deudas.getOrNull(index)
                                 if (deuda != null && pago in 1..deuda.saldo) {
                                     deudas = deudas.mapIndexed { i, d ->
                                         if (i == index) d.copy(saldo = d.saldo - pago, abonos = d.abonos + Abono(pago, System.currentTimeMillis())) else d
                                     }
+                                    extras = JSONArray(registros(extras) + movimiento("Abono · " + deuda.nombre,pago.toLong(),"Sin especificar")).toString()
                                     guardar()
+                                    deudaElegida = -1
                                     aviso = "Pago registrado: " + dinero(pago)
                                     pantalla = "inicio"
                                 }
                             }
                             "stock" -> Stock(productos, onVolver = { pantalla = "inicio" }) { lineas ->
+                                if (lineas.indices.any { lineas[it].restante < reservas[it] }) {
+                                    aviso = "El restante debe cubrir los pedidos reservados"
+                                    return@Stock
+                                }
                                 val resumen = resumenCierre(lineas)
                                 productos = productos.mapIndexed { i, p -> p.copy(stock = lineas[i].restante) }
                                 cierres.add(JSONObject().put("fecha", System.currentTimeMillis()).put("resumen", resumen).toString())
@@ -235,7 +271,8 @@ private fun Cabecera(pantalla: String, volver: () -> Unit) {
         "mas" -> "Más"
         "catalogo" -> "Catálogo"
         "cierres" -> "Historial de cierres"
-        else -> "Marcianos Gómez"
+        "panel" -> "Herramientas"
+        else -> herramientas[pantalla] ?: "Marcianos Gómez"
     }
     Row(
         Modifier.fillMaxWidth().background(Verde).statusBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp),
@@ -252,7 +289,7 @@ private fun Cabecera(pantalla: String, volver: () -> Unit) {
 }
 
 @Composable
-private fun Portada(deuda: String, stock: Int, abrir: (String) -> Unit) {
+private fun Portada(deuda: String, stock: Int, favoritos: List<String>, abrir: (String) -> Unit) {
     Column(
         Modifier.verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -263,9 +300,8 @@ private fun Portada(deuda: String, stock: Int, abrir: (String) -> Unit) {
             Tarjeta("Por cobrar", deuda, Durazno, Modifier.weight(1.45f))
             Tarjeta("Stock", stock.toString(), Menta, Modifier.weight(1f))
         }
-        Accion("＋  Nuevo fiado", Naranja) { abrir("fiado") }
-        Accion("▣  Registrar pago", Verde) { abrir("clientes") }
-        Accion("◇  Contar stock", Verde) { abrir("stock") }
+        favoritos.forEachIndexed { i, id -> Accion(accesos.getValue(id), if(i==0) Naranja else Verde) { abrir(id) } }
+        Accion("Herramientas del negocio", Verde) { abrir("panel") }
         Text("Accesos rápidos", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("Producción" to "produccion", "Insumos" to "insumos").forEach { (titulo, destino) ->
@@ -368,9 +404,9 @@ private fun sabor(nombre: String) = when (nombre) { "Fresa" -> "🍓"; "Maracuy�
         TextButton(onClick = onVolver) { Text("Volver") }
     }
 }
-@Composable private fun Clientes(deudas: List<Deuda>, onVolver: () -> Unit, onPagar: (Int, Int) -> Unit) {
+@Composable private fun Clientes(deudas: List<Deuda>, inicial: Int, onVolver: () -> Unit, onPagar: (Int, Int) -> Unit) {
     var busqueda by rememberSaveable { mutableStateOf("") }
-    var seleccionado by rememberSaveable { mutableIntStateOf(-1) }
+    var seleccionado by rememberSaveable { mutableIntStateOf(inicial) }
     var monto by rememberSaveable { mutableStateOf("") }
     Column {
         Text("Clientes y pagos", style = MaterialTheme.typography.headlineSmall)
