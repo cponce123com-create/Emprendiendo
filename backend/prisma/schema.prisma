@@ -1,0 +1,156 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+enum Role {
+  OWNER
+  SELLER
+}
+enum MovementKind {
+  OPENING
+  PURCHASE
+  PRODUCTION_IN
+  PRODUCTION_OUT
+  CREDIT
+  WASTE
+  GIFT
+  ADJUSTMENT
+}
+model User {
+  id           String @id @default(uuid())
+  email        String @unique
+  passwordHash String
+  memberships  Membership[]
+  createdAt    DateTime @default(now())
+}
+model Store {
+  id          String @id @default(uuid())
+  name        String
+  memberships Membership[]
+  customers   Customer[]
+  products    Product[]
+  ingredients Ingredient[]
+  credits     Credit[]
+  movements   StockMovement[]
+  recipes     Recipe[]
+  auditEvents AuditEvent[]
+}
+model Membership {
+  id      String @id @default(uuid())
+  userId  String
+  storeId String
+  role    Role
+  active  Boolean @default(true)
+  user    User @relation(fields: [userId], references: [id])
+  store   Store @relation(fields: [storeId], references: [id])
+  @@unique([userId, storeId])
+}
+model Customer {
+  id       String @id @default(uuid())
+  storeId  String
+  name     String
+  photoKey String?
+  store    Store @relation(fields: [storeId], references: [id])
+  credits  Credit[]
+  @@index([storeId, name])
+}
+model Product {
+  id        String @id @default(uuid())
+  storeId   String
+  name      String
+  price     Decimal @db.Decimal(12, 2)
+  active    Boolean @default(true)
+  store     Store @relation(fields: [storeId], references: [id])
+  items     CreditItem[]
+  movements StockMovement[]
+  recipes   Recipe[]
+  @@index([storeId, name])
+}
+model Credit {
+  id         String @id @default(uuid())
+  storeId    String
+  customerId String
+  createdBy  String
+  createdAt  DateTime @default(now())
+  voidedAt   DateTime?
+  voidReason String?
+  store      Store @relation(fields: [storeId], references: [id])
+  customer   Customer @relation(fields: [customerId], references: [id])
+  items      CreditItem[]
+  payments   Payment[]
+  @@index([storeId, customerId])
+}
+model CreditItem {
+  id        String @id @default(uuid())
+  creditId  String
+  productId String
+  quantity  Decimal @db.Decimal(12, 3)
+  unitPrice Decimal @db.Decimal(12, 2)
+  credit    Credit @relation(fields: [creditId], references: [id])
+  product   Product @relation(fields: [productId], references: [id])
+}
+model Payment {
+  id         String @id @default(uuid())
+  creditId   String
+  amount     Decimal @db.Decimal(12, 2)
+  createdBy  String
+  createdAt  DateTime @default(now())
+  voidedAt   DateTime?
+  voidReason String?
+  credit     Credit @relation(fields: [creditId], references: [id])
+  @@index([creditId])
+}
+model Ingredient {
+  id       String @id @default(uuid())
+  storeId  String
+  name     String
+  unit     String
+  store    Store @relation(fields: [storeId], references: [id])
+  recipes  RecipeIngredient[]
+  @@index([storeId, name])
+}
+model Recipe {
+  id       String @id @default(uuid())
+  storeId  String
+  productId String
+  name     String
+  yieldQty Decimal @db.Decimal(12, 3)
+  store    Store @relation(fields: [storeId], references: [id])
+  product  Product @relation(fields: [productId], references: [id])
+  ingredients RecipeIngredient[]
+  @@index([storeId])
+}
+model RecipeIngredient {
+  recipeId String
+  ingredientId String
+  quantity Decimal @db.Decimal(12, 3)
+  recipe Recipe @relation(fields: [recipeId], references: [id])
+  ingredient Ingredient @relation(fields: [ingredientId], references: [id])
+  @@id([recipeId, ingredientId])
+}
+model StockMovement {
+  id        String @id @default(uuid())
+  storeId   String
+  productId String
+  actorId   String
+  kind      MovementKind
+  quantity  Decimal @db.Decimal(12, 3)
+  createdAt DateTime @default(now())
+  store     Store @relation(fields: [storeId], references: [id])
+  product   Product @relation(fields: [productId], references: [id])
+  @@index([storeId, productId, createdAt])
+}
+model AuditEvent {
+  id         String @id @default(uuid())
+  storeId    String
+  actorId    String
+  action     String
+  entityId   String
+  details    Json?
+  createdAt  DateTime @default(now())
+  store      Store @relation(fields: [storeId], references: [id])
+  @@index([storeId, createdAt])
+}
