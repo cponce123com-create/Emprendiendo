@@ -53,6 +53,9 @@ internal fun movimiento(texto: String, monto: Long, medio: String) = JSONObject(
     var filtro by rememberSaveable { mutableStateOf("") }
     var rendimiento by rememberSaveable { mutableStateOf("") }
     var precio by rememberSaveable { mutableStateOf("") }
+    var lotes by rememberSaveable { mutableStateOf("1") }
+    var contado by rememberSaveable { mutableStateOf("") }
+    var apertura by rememberSaveable { mutableStateOf("") }
     var disponible by rememberSaveable { mutableStateOf("") }
     var negativa by rememberSaveable { mutableStateOf(true) }
     var carrito by rememberSaveable { mutableStateOf("{}") }
@@ -124,6 +127,18 @@ internal fun movimiento(texto: String, monto: Long, medio: String) = JSONObject(
                 item {
                     Campo(dia,"Fecha de consulta (AAAA-MM-DD)") { dia=it }
                     Text("Neto registrado: "+soles(movimientos.sumOf { it.getLong("monto") }),style=MaterialTheme.typography.titleLarge)
+                    listOf("Efectivo","Yape","Plin","Sin especificar").forEach { canal ->
+                        val neto = movimientos.filter { it.getString("medio")==canal }.sumOf { it.getLong("monto") }
+                        if(neto != 0L) Text(canal+" · "+soles(neto))
+                    }
+                    Campo(apertura,"Efectivo inicial para comparar (S/)") { apertura=it }
+                    Campo(contado,"Efectivo contado (S/)") { contado=it }
+                    val inicial = moneda(apertura)
+                    val real = moneda(contado)
+                    if(inicial!=null && real!=null) {
+                        val efectivo = movimientos.filter { it.getString("medio")=="Efectivo" }.sumOf { it.getLong("monto") }
+                        Text("Diferencia de efectivo: "+soles(real-inicial-efectivo))
+                    }
                     Row { listOf(true to "Gasto",false to "Ingreso").forEach { (n,t) -> FilterChip(selected=negativa==n,onClick={negativa=n},label={Text(t)}) } }
                     Campo(nombre,"Concepto") { nombre=it }
                     Campo(monto,"Importe en soles") { monto=it }
@@ -150,10 +165,11 @@ internal fun movimiento(texto: String, monto: Long, medio: String) = JSONObject(
             "compras" -> {
                 item {
                     Campo(nombre,"Insumo o producto (incluye la unidad)") { nombre=it }
-                    Campo(monto,"Cantidad necesaria") { monto=it }
+                    Campo(lotes,"Lotes a preparar") { lotes=it }
+                    Campo(monto,"Cantidad necesaria por lote") { monto=it }
                     Campo(disponible,"Cantidad disponible") { disponible=it }
-                    val falta=(monto.replace(',','.').toBigDecimalOrNull()?:java.math.BigDecimal.ZERO)-(disponible.replace(',','.').toBigDecimalOrNull()?:java.math.BigDecimal.ZERO)
-                    Button(enabled=nombre.isNotBlank() && falta.signum()>0 && (disponible.replace(',','.').toBigDecimalOrNull()?.signum()?:-1)>=0,onClick={
+                    val falta=(monto.replace(',','.').toBigDecimalOrNull()?:java.math.BigDecimal.ZERO)*(lotes.toIntOrNull()?:0).toBigDecimal()-(disponible.replace(',','.').toBigDecimalOrNull()?:java.math.BigDecimal.ZERO)
+                    Button(enabled=nombre.isNotBlank() && (lotes.toIntOrNull()?:0) in 1..10000 && falta.signum()>0 && (disponible.replace(',','.').toBigDecimalOrNull()?.signum()?:-1)>=0,onClick={
                         registrar(filas+JSONObject().put("tipo","compra").put("nombre",nombre.trim()).put("cantidad",falta.toPlainString()).put("listo",false)); nombre=""; monto=""; disponible=""
                     }) { Text("Añadir faltante") }
                 }
