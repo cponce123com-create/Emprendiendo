@@ -39,7 +39,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
-internal data class Producto(val nombre: String, val precio: Int, val stock: Int, val foto: String? = null)
+internal data class Producto(val nombre: String, val precio: Int, val stock: Int, val foto: String? = null, val descripcion: String = "")
 private data class Abono(val centimos: Int, val fecha: Long)
 private data class Deuda(
     val nombre: String,
@@ -90,11 +90,23 @@ class MainActivity : ComponentActivity() {
             }
             var aviso by remember { mutableStateOf("") }
             fun guardar() {
-                prefs.edit().putString("productos", JSONArray().also { a -> productos.forEach { a.put(JSONObject().put("nombre", it.nombre).put("precio", it.precio).put("stock", it.stock).put("foto", it.foto)) } }.toString())
+                prefs.edit().putString("productos", JSONArray().also { a -> productos.forEach { a.put(JSONObject().put("nombre", it.nombre).put("precio", it.precio).put("stock", it.stock).put("foto", it.foto).put("descripcion", it.descripcion)) } }.toString())
                     .putString("deudas", JSONArray(deudas.map { deudaJson(it) }).toString())
                     .putString("herramientas", extras)
                     .putString("cierres", JSONArray(cierres.map { JSONObject(it) }).toString())
                     .apply()
+            }
+            LaunchedEffect(Unit) {
+                if (!datosInvalidos && !prefs.getBoolean("catalogoDemo30", false)) {
+                    val demo = iniciales()
+                    val existentes = productos.map { p ->
+                        val base = demo.find { it.nombre.equals(p.nombre, ignoreCase = true) }
+                        if (base == null) p else p.copy(foto = p.foto ?: base.foto, descripcion = p.descripcion.ifBlank { base.descripcion })
+                    }
+                    productos = existentes + demo.filter { base -> existentes.none { it.nombre.equals(base.nombre, ignoreCase = true) } }
+                    guardar()
+                    prefs.edit().putBoolean("catalogoDemo30", true).apply()
+                }
             }
             fun abrir(destino: String) { aviso = ""; pantalla = destino }
             BackHandler(pantalla != "inicio") { abrir("inicio") }
@@ -502,7 +514,38 @@ private fun resumenCierre(lineas: List<LineaCierre>): String =
             " · Merma: " + it.merma + " · Regalos: " + it.regalo
     }
 
-private fun iniciales() = listOf(Producto("Fresa", 250, 50), Producto("Maracuyá", 250, 50), Producto("Coco", 250, 30))
+private fun iniciales() = listOf(
+    Producto("Fresa", 250, 50, "demo/sabor0.jpg", "Fresa licuada con un toque de limón."),
+    Producto("Maracuyá", 250, 50, "demo/sabor1.jpg", "Pulpa de maracuyá de sabor intenso y ácido."),
+    Producto("Coco", 250, 30, "demo/sabor2.jpg", "Coco rallado en una base cremosa."),
+    Producto("Mango", 250, 20, "demo/sabor3.jpg", "Pulpa de mango maduro de textura suave."),
+    Producto("Piña", 250, 20, "demo/sabor4.jpg", "Piña triturada con pequeños trozos de fruta."),
+    Producto("Plátano", 250, 20, "demo/sabor5.jpg", "Plátano maduro batido hasta quedar cremoso."),
+    Producto("Arándano", 250, 20, "demo/sabor6.jpg", "Arándanos licuados de sabor ligeramente ácido."),
+    Producto("Frambuesa", 250, 20, "demo/sabor7.jpg", "Frambuesa con su toque ácido característico."),
+    Producto("Durazno", 250, 20, "demo/sabor8.jpg", "Durazno de pulpa suave y aroma delicado."),
+    Producto("Sandía", 250, 20, "demo/sabor9.jpg", "Sandía licuada de sabor ligero y fresco."),
+    Producto("Limón", 250, 20, "demo/sabor10.jpg", "Jugo de limón con un toque de ralladura."),
+    Producto("Naranja", 250, 20, "demo/sabor11.jpg", "Jugo de naranja dulce con pulpa."),
+    Producto("Mandarina", 250, 20, "demo/sabor12.jpg", "Mandarina de aroma cítrico y sabor suave."),
+    Producto("Melón", 250, 20, "demo/sabor13.jpg", "Melón maduro de dulzor delicado."),
+    Producto("Uva", 250, 20, "demo/sabor14.jpg", "Uvas moradas de sabor afrutado."),
+    Producto("Chocolate", 250, 20, "demo/sabor15.jpg", "Cacao en una base cremosa de leche."),
+    Producto("Vainilla", 250, 20, "demo/sabor16.jpg", "Leche con vainilla de aroma delicado."),
+    Producto("Café", 250, 20, "demo/sabor17.jpg", "Café con leche de sabor tostado."),
+    Producto("Manjar", 250, 20, "demo/sabor18.jpg", "Manjar blanco de sabor acaramelado."),
+    Producto("Galleta", 250, 20, "demo/sabor19.jpg", "Galletas de cacao trituradas con crema."),
+    Producto("Lúcuma", 250, 20, "demo/sabor20.jpg", "Pulpa de lúcuma con un toque de leche."),
+    Producto("Palta", 250, 20, "demo/sabor21.jpg", "Palta madura de textura sedosa."),
+    Producto("Chirimoya", 250, 20, "demo/sabor22.jpg", "Chirimoya de pulpa dulce y cremosa."),
+    Producto("Guayaba", 250, 20, "demo/sabor23.jpg", "Guayaba rosada de aroma tropical."),
+    Producto("Mora", 250, 20, "demo/sabor24.jpg", "Moras maduras con un punto de acidez."),
+    Producto("Fresa con leche", 250, 20, "demo/sabor25.jpg", "Fresas batidas con leche para un acabado cremoso."),
+    Producto("Plátano con chocolate", 250, 20, "demo/sabor26.jpg", "Plátano maduro combinado con cacao."),
+    Producto("Coco con piña", 250, 20, "demo/sabor27.jpg", "Piña tropical mezclada con coco rallado."),
+    Producto("Mango con maracuyá", 250, 20, "demo/sabor28.jpg", "Mango dulce con el toque ácido del maracuyá."),
+    Producto("Frutos rojos", 250, 20, "demo/sabor29.jpg", "Mezcla de fresa, mora y frambuesa.")
+)
 
 private fun objetos(raw: String): List<JSONObject> {
     val array = JSONArray(raw)
@@ -510,7 +553,7 @@ private fun objetos(raw: String): List<JSONObject> {
 }
 
 private fun leerProductos(raw: String?): List<Producto> = raw?.let(::objetos)?.map {
-    Producto(it.getString("nombre"), it.getInt("precio"), it.getInt("stock"), if (it.isNull("foto")) null else it.getString("foto"))
+    Producto(it.getString("nombre"), it.getInt("precio"), it.getInt("stock"), if (it.isNull("foto")) null else it.getString("foto"), it.optString("descripcion"))
 } ?: iniciales()
 
 private fun leerDeudas(raw: String?): List<Deuda> = raw?.let(::objetos)?.map {

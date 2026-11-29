@@ -58,6 +58,7 @@ private fun buscar(productos: List<Producto>, consulta: String): List<Int> {
 private fun precio(p: Producto) = "S/ " + p.precio.toBigDecimal().movePointLeft(2).setScale(2).toPlainString()
 
 private fun imagen(contexto: Context, fuente: String): Bitmap? = runCatching {
+    if (fuente.startsWith("demo/")) return@runCatching contexto.assets.open(fuente).use { BitmapFactory.decodeStream(it) }
     val uri = Uri.parse(fuente)
     val opciones = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     contexto.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opciones) }
@@ -87,12 +88,14 @@ private fun imagen(contexto: Context, fuente: String): Bitmap? = runCatching {
     var ocupado by remember { mutableStateOf(false) }
     var editar by rememberSaveable { mutableIntStateOf(-2) }
     var nombre by rememberSaveable { mutableStateOf("") }
+    var descripcion by rememberSaveable { mutableStateOf("") }
     var importe by rememberSaveable { mutableStateOf("") }
     var foto by rememberSaveable { mutableStateOf<String?>(null) }
     fun abrir(i: Int) {
         val p = productos.getOrNull(i)
         nombre = p?.nombre.orEmpty()
         importe = p?.let { precio(it).removePrefix("S/ ") }.orEmpty()
+        descripcion = p?.descripcion.orEmpty()
         foto = p?.foto
         editar = i
     }
@@ -130,7 +133,7 @@ private fun imagen(contexto: Context, fuente: String): Bitmap? = runCatching {
         LazyColumn(state = lista) {
             items(indices, key = { it }) { i ->
                 val p = productos[i]
-                ListItem(headlineContent = { Text(p.nombre) }, supportingContent = { Text(precio(p)) },
+                ListItem(headlineContent = { Text(p.nombre) }, supportingContent = { Column { Text(precio(p)); if (p.descripcion.isNotBlank()) Text(p.descripcion) } },
                     leadingContent = { MiniProducto(p) }, trailingContent = { TextButton(onClick = { abrir(i) }) { Text("Editar") } })
             }
         }
@@ -138,13 +141,14 @@ private fun imagen(contexto: Context, fuente: String): Bitmap? = runCatching {
     if (editar >= -1) AlertDialog(onDismissRequest = { editar = -2 }, title = { Text(if (editar < 0) "Nuevo producto" else "Editar producto") },
         text = { Column {
             OutlinedTextField(nombre, { nombre = it.take(100) }, label = { Text("Nombre") }, singleLine = true)
+            OutlinedTextField(descripcion, { descripcion = it.take(180) }, label = { Text("Descripción") })
             OutlinedTextField(importe, { importe = it }, label = { Text("Precio en soles") }, singleLine = true)
             TextButton(onClick = { elegir.launch(arrayOf("image/*")) }) { Text(if (foto == null) "Elegir foto" else "Cambiar foto") }
         } },
         confirmButton = {
             val centimos = runCatching { importe.trim().replace(',', '.').toBigDecimal().movePointRight(2).intValueExact() }.getOrNull()
             TextButton(enabled = nombre.isNotBlank() && centimos != null && centimos > 0, onClick = {
-                guardar(editar.takeIf { it >= 0 }, Producto(nombre.trim(), centimos!!, productos.getOrNull(editar)?.stock ?: 0, foto))
+                guardar(editar.takeIf { it >= 0 }, Producto(nombre.trim(), centimos!!, productos.getOrNull(editar)?.stock ?: 0, foto, descripcion.trim()))
                 editar = -2
             }) { Text("Guardar") }
         }, dismissButton = { TextButton(onClick = { editar = -2 }) { Text("Cancelar") } })
@@ -202,8 +206,10 @@ private fun escribirPdf(ctx: Context, uri: Uri, productos: List<Producto>) {
                 } else texto(p.nombre.take(1), 54f, y+44f, 22f, verde, true)
                 val titulo = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 17f; typeface = Typeface.DEFAULT_BOLD }
                 val corto = android.text.TextUtils.ellipsize(p.nombre, titulo, 435f, android.text.TextUtils.TruncateAt.END).toString()
-                texto(corto, 108f, y+29f, 17f, verde, true)
-                texto(precio(p), 108f, y+53f, 15f, Color.rgb(157, 65, 6))
+                texto(corto, 108f, y+23f, 17f, verde, true)
+                val detalle = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f }
+                texto(android.text.TextUtils.ellipsize(p.descripcion, detalle, 435f, android.text.TextUtils.TruncateAt.END).toString(), 108f, y+41f, 11f, verde)
+                texto(precio(p), 108f, y+61f, 15f, Color.rgb(157, 65, 6))
             }
             texto("Catálogo  ·  " + (indice+1) + " / " + paginas.size, 32f, 807f, 12f, Color.WHITE)
             pdf.finishPage(pagina)
