@@ -97,6 +97,7 @@ class MainActivity : ComponentActivity() {
                         NavigationBar(containerColor = Crema) {
                             listOf(
                                 Triple("inicio", "⌂", "Inicio"),
+                                Triple("catalogo", "▤", "Catálogo"),
                                 Triple("clientes", "♙", "Clientes"),
                                 Triple("stock", "◇", "Inventario"),
                                 Triple("mas", "•••", "Más")
