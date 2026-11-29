@@ -352,16 +352,22 @@ private fun sabor(nombre: String) = when (nombre) { "Fresa" -> "🍓"; "Maracuy�
     }
 }
 @Composable private fun Clientes(deudas: List<Deuda>, onVolver: () -> Unit, onPagar: (Int, Int) -> Unit) {
+    var busqueda by rememberSaveable { mutableStateOf("") }
     var seleccionado by rememberSaveable { mutableIntStateOf(-1) }
     var monto by rememberSaveable { mutableStateOf("") }
     Column {
         Text("Clientes y pagos", style = MaterialTheme.typography.headlineSmall)
-        if (deudas.isEmpty()) Text("Aún no hay fiados registrados.")
+        OutlinedTextField(busqueda, { busqueda = it; seleccionado = -1; monto = "" },
+            label = { Text("Buscar cliente") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        val visibles = deudas.indices.filter { deudas[it].nombre.contains(busqueda.trim(), ignoreCase = true) }
+        val pendiente = visibles.sumOf { deudas[it].saldo.toLong() }
+        Text("Saldo de la selección: " + dinero(pendiente))
+        if (visibles.isEmpty()) Text(if (deudas.isEmpty()) "Aún no hay fiados registrados." else "Sin coincidencias.")
         LazyColumn(Modifier.weight(1f)) {
-            items(deudas.indices.toList()) { i ->
+            items(visibles, key = { it }) { i ->
                 val d = deudas[i]
                 d.foto?.let { FotoMiniatura(it, 40) }
-                TextButton(onClick = { seleccionado = i; monto = "" }) { Text("${d.nombre} · Pendiente ${dinero(d.saldo)}") }
+                TextButton(onClick = { seleccionado = i; monto = "" }) { Text(d.nombre + " · " + (if (d.saldo == 0) "Pagado" else dinero(d.saldo)) + (d.fecha?.let { " · " + fecha(it) } ?: "")) }
                 if (seleccionado == i) {
                     d.fecha?.let { Text(fecha(it)) }
                     Text(d.detalle ?: "Fiado anterior sin detalle de productos")
