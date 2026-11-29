@@ -26,6 +26,35 @@ import java.util.Locale
 
 private fun normalizar(valor: String) = Normalizer.normalize(valor.trim().lowercase(Locale.ROOT), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
 internal fun coincide(nombre: String, consulta: String) = normalizar(nombre).contains(normalizar(consulta))
+private fun distancia(a: String, b: String): Int {
+    var fila = IntArray(b.length + 1) { it }
+    for (i in a.indices) {
+        val siguiente = IntArray(b.length + 1)
+        siguiente[0] = i + 1
+        for (j in b.indices) siguiente[j + 1] = minOf(siguiente[j] + 1, fila[j + 1] + 1, fila[j] + if (a[i] == b[j]) 0 else 1)
+        fila = siguiente
+    }
+    return fila.last()
+}
+
+private fun buscar(productos: List<Producto>, consulta: String): List<Int> {
+    val q = normalizar(consulta)
+    if (q.isEmpty()) return productos.indices.toList()
+    return productos.indices.mapNotNull { i ->
+        val n = normalizar(productos[i].nombre)
+        val palabras = n.split(' ')
+        val nivel = when {
+            n == q -> 0
+            n.startsWith(q) -> 1
+            palabras.any { it.startsWith(q) } -> 2
+            n.contains(q) -> 3
+            q.length >= 3 && palabras.any { kotlin.math.abs(it.length - q.length) <= 1 && distancia(q, it) <= 1 } -> 4
+            else -> return@mapNotNull null
+        }
+        i to nivel
+    }.sortedBy { it.second }.map { it.first }
+}
+
 private fun precio(p: Producto) = "S/ " + p.precio.toBigDecimal().movePointLeft(2).setScale(2).toPlainString()
 
 private fun imagen(contexto: Context, fuente: String): Bitmap? = runCatching {
@@ -88,13 +117,13 @@ private fun imagen(contexto: Context, fuente: String): Bitmap? = runCatching {
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(consulta, { consulta = it }, label = { Text("Buscar por nombre") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(consulta, { consulta = it }, label = { Text("Buscar producto o consultar precio") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Row {
             TextButton(onClick = { abrir(-1) }) { Text("Nuevo producto") }
             TextButton(enabled = !ocupado && productos.isNotEmpty(), onClick = { exportar.launch("Catalogo-productos.pdf") }) { Text(if (ocupado) "Exportando…" else "Compartir PDF") }
         }
         if (mensaje.isNotEmpty()) Text(mensaje)
-        val indices = remember(productos, consulta) { productos.indices.filter { coincide(productos[it].nombre, consulta) } }
+        val indices = remember(productos, consulta) { buscar(productos, consulta) }
         val lista = rememberLazyListState()
         LaunchedEffect(consulta) { lista.scrollToItem(0) }
         if (indices.isEmpty()) Text("Sin coincidencias")
@@ -136,14 +165,33 @@ private fun escribirPdf(ctx: Context, uri: Uri, productos: List<Producto>) {
                 c.drawText(valor, x, y, tinta)
             }
             val verde = Color.rgb(0, 78, 75)
-            c.drawColor(Color.rgb(255, 249, 240))
+            c.drawColor(Color.rgb(12, 58, 59))
+            tinta.style = Paint.Style.STROKE
+            tinta.strokeWidth = 1.25f
+            tinta.color = Color.rgb(30, 83, 82)
+            for (y in -60..900 step 72) {
+                for (x in -72..660 step 72) {
+                    c.drawArc(RectF(x.toFloat(), y.toFloat(), x + 72f, y + 72f), 90f, 180f, false, tinta)
+                    c.drawArc(RectF(x + 7f, y + 7f, x + 65f, y + 65f), 90f, 180f, false, tinta)
+                }
+            }
+            tinta.style = Paint.Style.FILL
             tinta.color = verde
             c.drawRect(0f, 0f, 595f, 110f, tinta)
+            tinta.color = Color.rgb(238, 165, 76)
+            c.drawRect(32f, 98f, 135f, 101f, tinta)
+            for (i in 0..5) {
+                tinta.style = Paint.Style.STROKE
+                tinta.color = Color.rgb(34, 109, 103)
+                tinta.strokeWidth = 2f
+                c.drawCircle(545f, -22f, 34f + i * 13f, tinta)
+            }
+            tinta.style = Paint.Style.FILL
             texto("MARCIANOS GÓMEZ", 32f, 39f, 14f, Color.WHITE)
             texto("Catálogo de productos", 32f, 82f, 32f, Color.WHITE, true)
             grupo.forEachIndexed { fila, p ->
                 val y = 132f + fila * 80f
-                tinta.color = Color.WHITE
+                tinta.color = if (fila % 2 == 0) Color.rgb(249, 241, 221) else Color.rgb(222, 237, 226)
                 c.drawRoundRect(28f, y, 567f, y + 70f, 10f, 10f, tinta)
                 val bm = p.foto?.let { imagen(ctx, it) }
                 if (bm != null) {
@@ -157,7 +205,7 @@ private fun escribirPdf(ctx: Context, uri: Uri, productos: List<Producto>) {
                 texto(corto, 108f, y+29f, 17f, verde, true)
                 texto(precio(p), 108f, y+53f, 15f, Color.rgb(157, 65, 6))
             }
-            texto("Catálogo  ·  " + (indice+1) + " / " + paginas.size, 32f, 807f, 12f, verde)
+            texto("Catálogo  ·  " + (indice+1) + " / " + paginas.size, 32f, 807f, 12f, Color.WHITE)
             pdf.finishPage(pagina)
         }
         requireNotNull(ctx.contentResolver.openOutputStream(uri, "wt")).use { pdf.writeTo(it) }
