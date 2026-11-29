@@ -123,7 +123,8 @@ private fun imagen(contexto: Context, fuente: String): Bitmap? = runCatching {
 
 private fun escribirPdf(ctx: Context, uri: Uri, productos: List<Producto>) {
     val paginas = productos.chunked(8)
-    PdfDocument().use { pdf ->
+    val pdf = PdfDocument()
+    try {
         paginas.forEachIndexed { indice, grupo ->
             val pagina = pdf.startPage(PdfDocument.PageInfo.Builder(595, 842, indice + 1).create())
             val c = pagina.canvas
@@ -160,5 +161,5 @@ private fun escribirPdf(ctx: Context, uri: Uri, productos: List<Producto>) {
             pdf.finishPage(pagina)
         }
         requireNotNull(ctx.contentResolver.openOutputStream(uri, "wt")).use { pdf.writeTo(it) }
-    }
+    } finally { pdf.close() }
 }
