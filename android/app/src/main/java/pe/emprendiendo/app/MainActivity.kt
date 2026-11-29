@@ -39,7 +39,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
-private data class Producto(val nombre: String, val precio: Int, val stock: Int)
+internal data class Producto(val nombre: String, val precio: Int, val stock: Int, val foto: String? = null)
 private data class Abono(val centimos: Int, val fecha: Long)
 private data class Deuda(
     val nombre: String,
@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity() {
             }
             var aviso by remember { mutableStateOf("") }
             fun guardar() {
-                prefs.edit().putString("productos", JSONArray().also { a -> productos.forEach { a.put(JSONObject().put("nombre", it.nombre).put("precio", it.precio).put("stock", it.stock)) } }.toString())
+                prefs.edit().putString("productos", JSONArray().also { a -> productos.forEach { a.put(JSONObject().put("nombre", it.nombre).put("precio", it.precio).put("stock", it.stock).put("foto", it.foto)) } }.toString())
                     .putString("deudas", JSONArray(deudas.map { deudaJson(it) }).toString())
                     .putString("cierres", JSONArray(cierres.map { JSONObject(it) }).toString())
                     .apply()
@@ -125,6 +125,7 @@ class MainActivity : ComponentActivity() {
                                 Text("Modo demo", style = MaterialTheme.typography.titleLarge)
                                 Text("Los datos se guardan en este teléfono.")
                                 var confirmar by remember { mutableStateOf(false) }
+                                TextButton(onClick = { abrir("catalogo") }) { Text("Catálogo de productos") }
                                 TextButton(onClick = { abrir("cierres") }) { Text("Historial de cierres") }
                                 TextButton(onClick = { confirmar = true }) { Text("Reiniciar datos demo") }
                                 if (confirmar) AlertDialog(
@@ -144,6 +145,11 @@ class MainActivity : ComponentActivity() {
                                     },
                                     dismissButton = { TextButton(onClick = { confirmar = false }) { Text("Cancelar") } }
                                 )
+                            }
+                            "catalogo" -> Catalogo(productos) { indice, producto ->
+                                productos = if (indice == null) productos + producto else productos.mapIndexed { i, anterior -> if (i == indice) producto else anterior }
+                                listOf("fiado", "stock", "produccion").forEach(formularios::removeState)
+                                guardar()
                             }
                             "cierres" -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 if (cierres.isEmpty()) item { Text("Todavía no hay cierres guardados.") }
@@ -168,7 +174,9 @@ class MainActivity : ComponentActivity() {
                                 if (nombre.isBlank() || cantidades.none { it > 0 } ||
                                     cantidades.size != productos.size || cantidades.indices.any { cantidades[it] !in 0..productos[it].stock }
                                 ) return@NuevoFiado
-                                val total = cantidades.indices.sumOf { cantidades[it] * productos[it].precio }
+                                val monto = cantidades.indices.sumOf { cantidades[it].toLong() * productos[it].precio }
+                                if (monto !in 1L..Int.MAX_VALUE.toLong()) return@NuevoFiado
+                                val total = monto.toInt()
                                 productos = productos.mapIndexed { i, p -> p.copy(stock = p.stock - cantidades[i]) }
                                 val detalle = productos.indices.filter { cantidades[it] > 0 }.joinToString("\n") { i ->
                                     productos[i].nombre + " × " + cantidades[i] + " · " + dinero(productos[i].precio) + " c/u"
@@ -224,6 +232,7 @@ private fun Cabecera(pantalla: String, volver: () -> Unit) {
         "produccion" -> "Producción"
         "insumos" -> "Insumos"
         "mas" -> "Más"
+        "catalogo" -> "Catálogo"
         "cierres" -> "Historial de cierres"
         else -> "Marcianos Gómez"
     }
@@ -315,8 +324,11 @@ private fun sabor(nombre: String) = when (nombre) { "Fresa" -> "🍓"; "Maracuy�
         }
     }
     var cantidades by rememberSaveable { mutableStateOf(IntArray(productos.size)) }
+    var consulta by rememberSaveable { mutableStateOf("") }
+    val resultados = remember(productos, consulta) { productos.indices.filter { coincide(productos[it].nombre, consulta) } }
     Column(Modifier.fillMaxHeight()) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Column(Modifier.fillMaxWidth()) {
         FilledTonalButton(
             onClick = { galeria.launch(arrayOf("image/*")) },
             modifier = Modifier.align(Alignment.CenterHorizontally).size(88.dp),
@@ -331,13 +343,17 @@ private fun sabor(nombre: String) = when (nombre) { "Fresa" -> "🍓"; "Maracuy�
         }
         OutlinedTextField(value = nombre, onValueChange = { nombre = it }, label = { Text("Nombre del cliente") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Text("Productos", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        productos.forEachIndexed { i, p ->
+        OutlinedTextField(consulta, { consulta = it }, label = { Text("Buscar producto") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        } }
+        if (resultados.isEmpty()) item { Text("Sin productos para esta búsqueda") }
+        items(resultados, key = { it }) { i ->
+            val p = productos[i]
             Row(
                 Modifier.fillMaxWidth().border(1.dp, Borde, Esquinas).padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(sabor(p.nombre), style = MaterialTheme.typography.titleLarge)
+                MiniProducto(p)
                 Column(Modifier.weight(1f)) { Text(p.nombre); Text("${dinero(p.precio)} · stock ${p.stock}") }
                 TextButton(enabled = cantidades[i] > 0, onClick = { cantidades = cantidades.copyOf().also { it[i]-- } }) { Text("−") }
                 Text(cantidades[i].toString(), fontWeight = FontWeight.Bold)
@@ -345,9 +361,9 @@ private fun sabor(nombre: String) = when (nombre) { "Fresa" -> "🍓"; "Maracuy�
             }
         }
         }
-        val total = productos.indices.sumOf { productos[it].precio * cantidades[it] }
+        val total = productos.indices.sumOf { productos[it].precio.toLong() * cantidades[it] }
         Tarjeta("Total", dinero(total), Durazno, Modifier.fillMaxWidth())
-        Accion("✓  Guardar fiado", Naranja, nombre.isNotBlank() && total > 0 && cantidades.indices.all { cantidades[it] in 0..productos[it].stock }) { onGuardar(nombre.trim(), cantidades.toList(), foto) }
+        Accion("✓  Guardar fiado", Naranja, nombre.isNotBlank() && total in 1L..Int.MAX_VALUE.toLong() && cantidades.indices.all { cantidades[it] in 0..productos[it].stock }) { onGuardar(nombre.trim(), cantidades.toList(), foto) }
         TextButton(onClick = onVolver) { Text("Volver") }
     }
 }
@@ -457,7 +473,7 @@ private fun objetos(raw: String): List<JSONObject> {
 }
 
 private fun leerProductos(raw: String?): List<Producto> = raw?.let(::objetos)?.map {
-    Producto(it.getString("nombre"), it.getInt("precio"), it.getInt("stock"))
+    Producto(it.getString("nombre"), it.getInt("precio"), it.getInt("stock"), if (it.isNull("foto")) null else it.getString("foto"))
 } ?: iniciales()
 
 private fun leerDeudas(raw: String?): List<Deuda> = raw?.let(::objetos)?.map {
