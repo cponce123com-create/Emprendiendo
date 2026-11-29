@@ -38,6 +38,10 @@ internal fun movimiento(texto: String, monto: Long, medio: String) = JSONObject(
     aplicar: (String,List<Producto>)->Unit, cobrar: (Int)->Unit
 ) {
     val filas = remember(datos) { registros(datos) }
+    val reservado = remember(filas, productos.size) {
+        val confirmados = filas.filter { it.optString("estado") == "Confirmado" }
+        productos.indices.map { i -> confirmados.sumOf { it.getJSONObject("lineas").optInt(i.toString()) } }
+    }
     val ctx = LocalContext.current
     fun compartir(texto: String) { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,texto),"Compartir")) }
     fun registrar(nuevas: List<JSONObject>, stock: List<Producto> = productos) = aplicar(JSONArray(nuevas).toString(), stock)
@@ -100,6 +104,7 @@ internal fun movimiento(texto: String, monto: Long, medio: String) = JSONObject(
                             val pago=if(confirmar) moneda(monto.ifBlank { "0" }) else saldo
                             val lineas=p.getJSONObject("lineas")
                             if(pago==null || pago>saldo) aviso="Revisa el adelanto"
+                            else if(confirmar && productos.indices.any { lineas.optInt(it.toString()) > productos[it].stock - reservado[it] }) aviso="Stock insuficiente para reservar"
                             else if(!confirmar && productos.indices.any { lineas.optInt(it.toString())>productos[it].stock }) aviso="Stock insuficiente para la entrega"
                             else {
                                 val actualizado=JSONObject(p.toString()).put("estado",if(confirmar) "Confirmado" else "Entregado")
